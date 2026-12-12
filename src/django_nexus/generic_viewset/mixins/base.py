@@ -30,13 +30,11 @@ class BaseMixin(BaseServiceMixin):
     def get_model(self) -> Model:
         assert isinstance(self.queryset, QuerySet), (
             f"AssertError {self.__class__.__name__}: ",
-            f"attribute queryset not is QuerySet {self.queryset}"
+            f"attribute queryset not is QuerySet {self.queryset}",
         )
         return self.queryset.model
 
-    def serializer_instance(
-        self, data: dict, instance: Model | None = None, partial: bool = False
-    ):
+    def serializer_instance(self, data: dict, instance: Model | None = None, partial: bool = False):
         serializer = self.get_serializer(instance=instance, data=data, partial=partial)
         serializer.is_valid(raise_exception=True)
 
