@@ -49,7 +49,3 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/django_nexus"]
-
-[tool.uv.build-backend]
-module-name = "django_nexus"
-module-root = "src"
