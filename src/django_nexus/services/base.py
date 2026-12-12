@@ -7,8 +7,6 @@ from django.db.models import Model
 
 from django_nexus.save.handled import SaveHandled
 
-save_handler = SaveHandled()
-
 
 class ServiceBase(Protocol):
     @abstractmethod
@@ -20,19 +18,19 @@ class ServiceBase(Protocol):
         pass
 
 
-class Service(ServiceBase):
+class Service[TModel: Model](ServiceBase):
     def __init__(
         self,
         user: AbstractBaseUser | None,
-        instance: Model | None,
+        instance: TModel,
         action: str,
-        model: type[Model],
+        model: TModel,
     ) -> None:
         self.user = user
         self.action = action
         self.instance = instance
         self.model_class = model
-        self._save_handler = save_handler
+        self._save_handler = SaveHandled[TModel]()
 
     @property
     def handler(self) -> SaveHandled:
