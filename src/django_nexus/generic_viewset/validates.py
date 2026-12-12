@@ -1,7 +1,7 @@
 import logging
 from typing import Protocol
 
-from core.generic_viewset.exceptions import (
+from django_nexus.generic_viewset.exceptions import (
     ServiceIsNone,
 )
 

@@ -1,10 +1,11 @@
 from abc import abstractmethod
 from typing import Protocol
 
-from core.save.handled import SaveHandled
 from django.contrib.auth.models import AbstractBaseUser
 from django.db import transaction
 from django.db.models import Model
+
+from django_nexus.save.handled import SaveHandled
 
 save_handler = SaveHandled()
 

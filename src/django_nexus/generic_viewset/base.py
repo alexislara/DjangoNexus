@@ -1,5 +1,6 @@
-from core.generic_viewset.validates import ValidatesAtributes
 from rest_framework.viewsets import GenericViewSet
+
+from django_nexus.generic_viewset.validates import ValidatesAtributes
 
 
 class GenericViewsetService(GenericViewSet, ValidatesAtributes):
