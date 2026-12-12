@@ -1,10 +1,8 @@
-from rest_framework.viewsets import GenericViewSet
-
 from core.generic_viewset.validates import ValidatesAtributes
+from rest_framework.viewsets import GenericViewSet
 
 
 class GenericViewsetService(GenericViewSet, ValidatesAtributes):
-
     def get_service_class(self, *args, **kwargs):
         assert self.services_class is not None, (
             f"'{self.__class__.__name__}' should either include a `services_class` attribute, "

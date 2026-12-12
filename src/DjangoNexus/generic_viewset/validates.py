@@ -19,9 +19,7 @@ class GenericViewsetServiceAbstract(Protocol):
 class ValidatesAtributes(GenericViewsetServiceAbstract):
     def get_attribute_validate(self):
         # Get validation attributes in viewset and filter attributes start with validation
-        validations = filter(
-            lambda x: x.startswith("validate_"), dir(self)
-        )
+        validations = filter(lambda x: x.startswith("validate_"), dir(self))
         return list(validations)
 
     def validations_execute(self):
@@ -37,9 +35,9 @@ class ValidatesAtributes(GenericViewsetServiceAbstract):
         )
 
     def validate_serializer_class_default(self):
-        assert (
-            self.serializer_class_default is not None
-        ), f"{self.__class__.__name__}, Attribute expected serializer_class_default is None"
+        assert self.serializer_class_default is not None, (
+            f"{self.__class__.__name__}, Attribute expected serializer_class_default is None"
+        )
 
     def validate_service_class(self):
         if not self.services_class:

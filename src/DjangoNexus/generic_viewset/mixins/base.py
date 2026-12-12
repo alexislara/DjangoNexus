@@ -1,10 +1,9 @@
 from abc import abstractmethod
 from typing import Any, Protocol
 
+from core.services import Service
 from django.db.models import Model, QuerySet
 from rest_framework.serializers import Serializer
-
-from core.services import Service
 
 
 class BaseServiceMixin(Protocol):
@@ -25,7 +24,7 @@ class BaseServiceMixin(Protocol):
 
 class BaseMixin(BaseServiceMixin):
     def __init__(self) -> None:
-        self.action=None
+        self.action = None
 
     def get_model(self) -> Model:
         assert isinstance(self.queryset, QuerySet)

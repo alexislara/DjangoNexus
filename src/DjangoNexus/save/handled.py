@@ -1,9 +1,8 @@
 from typing import Any
 
-from django.db.models import Model
-
 from core.save.base import Save
 from core.save.bulk_save import BulkSave
+from django.db.models import Model
 
 
 class SingletonMeta(type):

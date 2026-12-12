@@ -1,8 +1,7 @@
+from core.generic_viewset.mixins.base import BaseMixin
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.settings import api_settings
-
-from core.generic_viewset.mixins.base import BaseMixin
 
 
 class CreateServicesMixin(BaseMixin):
@@ -14,9 +13,7 @@ class CreateServicesMixin(BaseMixin):
         service.action_controller(serializer.validated_data)
         headers = self.get_success_headers(serializer.data)
 
-        return Response(
-            serializer.data, status=status.HTTP_201_CREATED, headers=headers
-        )
+        return Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
 
     def get_success_headers(self, data):
         try:

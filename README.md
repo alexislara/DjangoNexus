@@ -1,322 +1,385 @@
-# `django-base`
+# `core`
 
-Base de **Django 6.1** + **Django REST Framework** con la capa de abstracción
-`core`, que reemplaza el CRUD repetitivo por una cadena de responsabilidades
-explícita:
+Paquete base del proyecto. Es una **capa de abstracción sobre Django REST Framework**
+que elimina el CRUD repetitivo de cada app y concentra el flujo completo en una
+cadena de responsabilidades clara:
 
 ```
 Vista (ViewSet)  →  Mixin  →  Service  →  Save handler  →  Modelo Django
 ```
 
-La documentación de la capa `core` está en [`core/README.md`](core/README.md).
-Este README explica **cómo levantar el servidor** y qué hace cada variable de
-entorno.
+`core` no reemplaza a Django ni a DRF: los envuelve y les agrega las piezas que
+en la práctica se terminan reescribiendo en **cada** proyecto — validaciones
+de configuración, capa de servicios con transacciones, persistencia con soporte
+de relaciones *many-to-many* y operaciones masivas.
 
 ---
 
-## 1. Requisitos
+## 1. El problema que resuelve
 
-| Herramienta | Versión | Notas |
-|---|---|---|
-| Python | 3.12+ | `.python-version` fija la versión del proyecto |
-| [uv](https://docs.astral.sh/uv/) | 0.13+ | Gestor de entorno y dependencias |
-| Docker + Compose | v2+ | Sólo para la Opción C |
+### 1.1 El CRUD repetitivo
 
-Instalación de `uv` (si no lo tenés):
+Un viewset "normal" de DRF termina siempre con la misma forma:
 
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
+```python
+class AuthorViewSet(ModelViewSet):
+    queryset = Author.objects.all()
+    serializer_class = AuthorSerializer
+
+    def perform_create(self, serializer):
+        serializer.save(created_by=self.request.user)
 ```
 
----
+Y cada endpoint nuevo agrega el mismo bloque de *wiring*: instanciar el servicio,
+pasarle el usuario, envolverlo en una transacción, validarlo y devolver el
+serializer. Con `core` ese bloque ya existe y solo se declara.
 
-## 2. Puesta en marcha
+### 1.2 Lógica de negocio mezclada con la capa HTTP
 
-### Opción A — Local con SQLite (la más rápida, cero dependencias)
+Cuando la lógica vive en el viewset, no se puede reutilizar (ni testear) fuera de
+una petición HTTP. `core` introduce una **capa de servicios** explícita: el
+viewset solo orquesta (validar → delegar → responder) y el servicio contiene la
+regla de negocio.
 
-No necesita Postgres, ni `.env`, ni Docker. `manage.py` usa por defecto el
-módulo `config.settings`, que apunta a SQLite (`config/db.sqlite3`).
+### 1.3 Errores de configuración silenciosos
 
-```bash
-uv sync                              # crea .venv e instala dependencias
-uv run python manage.py migrate      # crea las tablas
-uv run python manage.py runserver    # http://127.0.0.1:8000/
-```
+Un viewset sin `queryset`, sin serializer o sin servicio fallaba tarde y con
+mensajes confusos (`serializer_class` de DRF es `None` por defecto, y el valor
+del framework se mezclaba con el del usuario). `core` valida **antes** de
+procesar la petición y falla con un mensaje que dice exactamente qué falta.
 
-Para probarlo:
+### 1.4 Fallos recurrentes al escribir
 
-```bash
-curl http://127.0.0.1:8000/v1/authors/
-curl http://127.0.0.1:8000/v1/libraries/
-```
-
-> Con esta opción **no se lee el `.env`**: sin `--env-file`, el archivo queda
-> afuera y se usan los defaults de `config.settings`.
-
-### Opción B — Local con Postgres, usando el `.env`
-
-Postgres en Docker, la app corriendo en la máquina (con autoreload):
-
-```bash
-# 1. Levantar Postgres con el puerto publicado
-docker run -d --name django-base-db \
-  -e POSTGRES_DB=db-base \
-  -e POSTGRES_USER=postgres \
-  -e POSTGRES_PASSWORD="tu-password" \
-  -p 5432:5432 postgres:17
-
-# 2. Preparar el .env
-cp .env.example .env
-```
-
-Editá `.env` y poné **`POSTGRES_HOST=localhost`** (no `db-base`, que es el nombre
-de red de Docker), junto con la password que usaste arriba:
-
-```dotenv
-POSTGRES_HOST=localhost
-POSTGRES_PORT=5432
-POSTGRES_DB=db-base
-POSTGRES_USER=postgres
-POSTGRES_PASSWORD="tu-password"
-```
-
-```bash
-# 3. Migrar y levantar, pasando el .env explícitamente
-uv run --env-file .env python manage.py migrate
-uv run --env-file .env python manage.py runserver
-```
-
-> `uv run --env-file .env` es **necesario**: el proyecto no tiene `python-dotenv`
-> ni `django-environ`, así que Django solo no lee el `.env`.
-> Si definís la variable en la shell, tiene prioridad sobre el archivo:
-> `DJANGO_SETTINGS_MODULE=config.settings uv run --env-file .env ...`
-
-### Opción C — Todo en Docker Compose
-
-```bash
-cp .env.example .env
-# editá .env: DJANGO_SECRET_KEY, POSTGRES_PASSWORD, credenciales de MinIO, etc.
-
-# La red del compose es externa: hay que crearla una sola vez
-docker network create reverse-proxy-net
-
-docker compose up --build
-```
-
-El servicio `django` publica el puerto `8000`:
-
-```bash
-curl http://127.0.0.1:8000/v1/authors/
-```
-
-Notas:
-
-- `docker-compose.yml` extiende `docker-compose.base.yml`; el archivo base
-  define la imagen y las variables, el derivado agrega el mapeo de puertos.
-- Docker Compose **lee el `.env` del directorio del proyecto automáticamente**
-  y lo usa para completar las variables declaradas sin valor en `environment:`.
-  No hace falta exportarlas a mano.
-- El código del proyecto está montado (`.:/usr/src/app`), así que los cambios
-  se reflejan sin reconstruir la imagen.
-
-Para parar y limpiar:
-
-```bash
-docker compose down            # conserva el volumen de Postgres
-docker compose down -v         # borra también el volumen postgres_data
-```
-
----
-
-## 3. Variables de entorno
-
-El archivo `.env` real **no se versiona** (está en `.gitignore`); lo que se
-versiona es la plantilla `.env.example`. Para empezar:
-
-```bash
-cp .env.example .env
-```
-
-Generá una `DJANGO_SECRET_KEY` nueva con:
-
-```bash
-uv run python -c "from django.core.management.utils import get_random_secret_key as k; print(k())"
-```
-
-### Referencia
-
-| Variable | Default en `.env.example` | Default si no está definida | Quién la consume |
-|---|---|---|---|
-| `DJANGO_SECRET_KEY` | placeholder | clave de desarrollo hardcodeada | Django |
-| `DJANGO_SETTINGS_MODULE` | `config.settings.local` | `config.settings` (vía `manage.py`) | Django |
-| `DJANGO_ENV` | `development` | `development` | Django |
-| `DJANGO_DEBUG` | `True` | `True` | Django |
-| `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1` | `[]` → `["*"]` en `config.settings.local` | Django |
-| `DJANGO_PERMISSION_ENABLED` | `True` | — | stack de permisos (aún no implementado) |
-| `POSTGRES_HOST` / `_PORT` / `_DB` / `_USER` / `_PASSWORD` | ver `.env.example` | `None` (socket local) / `5432` / `postgres` / `postgres` / `None` | `config.settings.local` |
-| `MINIO_STORAGE_*`, `STATICFILES_STORAGE`, `DEFAULT_FILE_STORAGE` | ver `.env.example` | — | declaradas, sin código que las lea todavía |
-| `EMAIL_*` | ver `.env.example` | — | declaradas, sin código que las lea todavía |
-| `RABBITMQ_DEFAULT_*`, `WORKER_MQ_URL` | ver `.env.example` | — | declaradas, sin código que las lea todavía |
-| `FRONTEND_URL` | `http://localhost:3000` | — | declarada, sin código que la lea todavía |
-| `DJANGO_OAUTH2_*`, `OIDC_ISS_ENDPOINT` | ver `.env.example` | — | declaradas, sin código que las lea todavía |
-| `DJANGO_ADMIN_EMAIL` | `admin@example.com` | `admin@noreplay.com` | `entrypoint.sh` |
-| `DJANGO_ADMIN_PASSWORD` | placeholder | — | la leería `ensure_admin_user` (ver *Pendientes*) |
-| `RUN_MIGRATIONS`, `RUN_COLLECTSTATIC`, `RUN_OIDC_KEYGEN`, `RUN_FIXTURES`, `RUN_SUPERUSER`, `RUN_LTH_USERS` | `false` | `false` | `entrypoint.sh` |
-
-### Qué se lee hoy y qué no
-
-Vale la pena ser explícito, porque no todo lo que está en `.env.example` está
-implementado todavía:
-
-**Se leen de verdad hoy**
-
-- `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS` y `DJANGO_ENV`
-  → `config/settings/__init__.py`.
-- `POSTGRES_*` → `config/settings/local.py`.
-
-**Todavía no lo lee nadie**
-
-- `MINIO_STORAGE_*`, `EMAIL_*`, `RABBITMQ_DEFAULT_*`, `WORKER_MQ_URL`,
-  `FRONTEND_URL`, `DJANGO_OAUTH2_*`, `OIDC_ISS_ENDPOINT` y
-  `DJANGO_PERMISSION_ENABLED`: están declaradas para los módulos de settings
-  que faltan (ver *Pendientes*) y para el `entrypoint.sh`, pero ningún módulo
-  Python las consulta hoy.
-
-**Ojo con CORS**: `config/settings/local.py` define
-`CORS_ALLOW_ALL_ORIGINS = True`, pero `django-cors-headers` no está en
-`pyproject.toml` ni en `INSTALLED_APPS`, así que **CORS no está activo**. Para
-habilitarlo hay que instalar el paquete y sumarlo a `INSTALLED_APPS` y a
-`MIDDLEWARE`.
-
----
-
-## 4. Comandos habituales
-
-```bash
-# Entorno
-uv sync                          # instalar dependencias
-uv run --env-file .env <cmd>      # ejecutar un comando con el .env cargado
-
-# Django
-uv run python manage.py migrate
-uv run python manage.py makemigrations
-uv run python manage.py createsuperuser
-uv run python manage.py shell
-uv run python manage.py check
-
-# Tests
-uv run python manage.py test apps
-
-# Servidor
-uv run python manage.py runserver                  # 127.0.0.1:8000
-uv run python manage.py runserver 0.0.0.0:8000     # accesible desde la red
-
-# Linting
-uv run ruff check .
-uv run ruff format .
-```
-
-`manage.py check` no revisa la configuración de despliegue. Para eso:
-
-```bash
-uv run --env-file .env python manage.py check --deploy
-```
-
-Entre otras cosas, avisa si `SECRET_KEY` sigue siendo el de desarrollo
-(`security.W009`) o si `ALLOWED_HOSTS` quedó vacío con `DEBUG=False`
-(`security.W020`, que rompe **todas** las peticiones con un `DisallowedHost`).
-
-### Endpoints disponibles
-
-| Ruta | Qué es |
+| Problema | Cómo lo resuelve `core` |
 |---|---|
-| `/v1/authors/` | CRUD de `Author` — ejemplo con la capa `core` |
-| `/v1/libraries/` | CRUD de `Library` — ejemplo con la capa `core` |
-| `/v1/subscriptions/` | CRUD de `Subscription` |
-| `/v1/users/` | datos del usuario de la petición |
-| `/v1/` | raíz de la API (DefaultRouter) |
-| `/admin/` | panel de administración de Django |
-| `/api-authz/login/` | login de la browsable API de DRF (`/logout/` sólo acepta POST) |
+| `serializer_class` de DRF chocaba con el default del framework | Se renombró a `serializer_class_default`; el dict por acción es `serializer_class_object` |
+| La validación de serializer tenía la lógica **invertida** (lanzaba error cuando el serializer *sí* estaba) | `validate_serializer_class_default` verifica correctamente que no sea `None` |
+| Los validadores no se ejecutaban de forma explícita (se disparaban de forma colateral dentro de una *list comprehension* y el resultado se descartaba) | `validations_execute()` los invoca explícitamente y en orden |
+| Las relaciones *many-to-many* en `create()` lanzaban `TypeError` | `Save._create()` las extrae, crea el objeto y recién ahí las asigna |
+| El estado *many-to-many* vivía en `self` del `SaveHandled`, que es un **Singleton** compartido por todos los threads | Pasó a variable local por llamada |
+| Múltiples escrituras sin atomicidad | `Service.action_controller()` envuelve todo en `@transaction.atomic` |
+| Inserciones y actualizaciones masivas escritas a mano | `SaveHandled.bulk_handled()` (`bulk_create` / `bulk_update`) |
 
 ---
 
-## 5. Estructura
+## 2. Estructura
 
 ```
-.
-├── apps/
-│   ├── test_app/           # ejemplo funcional de integración con `core`
-│   └── subscription/       # ejemplo de app real (Subscription, Comment)
-├── config/
-│   ├── settings/
-│   │   ├── __init__.py     # settings base (lee DJANGO_* del entorno)
-│   │   └── local.py        # desarrollo: Postgres, ALLOWED_HOSTS permisivo
-│   ├── v1/api.py           # rutas del router
-│   └── urls.py
-├── core/                   # capa de abstracción sobre DRF (ver core/README.md)
-├── .env.example            # plantilla de variables (versionada)
-├── Dockerfile              # targets: development, production
-├── docker-compose.yml      # stack de desarrollo (extiende docker-compose.base.yml)
-├── docker-compose.base.yml # definición compartida de servicios y variables
-├── entrypoint.sh           # pasos de bootstrap, activados por flags RUN_*
-└── manage.py
+core/
+├── generic_viewset/       # Capa HTTP: viewset base, validaciones y mixins
+│   ├── base.py            #   GenericViewsetService
+│   ├── validates.py       #   ValidatesAtributes (convención validate_*)
+│   ├── exceptions.py      #   SerializerIsNone, ServiceIsNone
+│   └── mixins/            #   BaseMixin, CreateServicesMixin, UpdateServicesMixin
+├── services/              # Capa de negocio (Service, ServiceGenerics)
+└── save/                  # Capa de persistencia (Save, BulkSave, SaveHandled)
 ```
 
 ---
 
+## 3. `core/generic_viewset`
+
+### `GenericViewsetService` — `base.py`
+
+Viewset base. Hereda de `GenericViewSet` (DRF) y de `ValidatesAtributes`.
+
+| Atributo que espera el viewset | Para qué sirve |
+|---|---|
+| `queryset` | Fuente de datos. Requerido. |
+| `serializer_class_default` | Serializer por defecto para todas las acciones. Requerido. |
+| `serializer_class_object` | Dict `{acción: serializer}` para usar un serializer distinto por endpoint. Opcional. |
+| `services_class` | Clase de servicio a instanciar. Requerido. |
+
+Métodos:
+
+- `get_service_class(*args, **kwargs)` — instancia `services_class`.
+- `get_serializer_class()` — resuelve `serializer_class_object.get(self.action, self.serializer_class_default)`.
+- `dispatch()` — ejecuta `validations_execute()` **antes** de delegar en DRF.
+
+### `ValidatesAtributes` — `validates.py`
+
+Implementa el patrón *convention over configuration*: **todo método que empiece
+por `validate_` se ejecuta automáticamente** en cada petición, antes del handler.
+
+Validadores incluidos de fábrica:
+
+| Validador | Comprueba |
+|---|---|
+| `validate_queryset` | Que `queryset` no sea `None` |
+| `validate_serializer_class_default` | Que `serializer_class_default` no sea `None` |
+| `validate_service_class` | Que `services_class` esté definido (lanza `ServiceIsNone`) |
+
+Los validadores propios del viewset se suman solos:
+
+```python
+class AuthorViewSet(GenericViewsetService, ...):
+    def validate_serializer_class_object(self):
+        for action in self.serializer_class_object:
+            assert hasattr(self, action), (
+                f"'{action}' está en serializer_class_object pero no existe en el viewset."
+            )
+```
+
+> **Importante:** las validaciones corren en `dispatch()`, antes de que DRF
+> resuelva la acción ni envuelva la petición. Durante el `validate_*`:
+>
+> - `self.action` **todavía no existe**.
+> - `self.request` es el `WSGIRequest` crudo de Django, no el `Request` de DRF:
+>   no tiene `.data` ni `.query_params`.
+>
+> Si necesitás validar el payload, hacelo en el serializer. Si necesitás la
+> acción, hacelo en el servicio.
+
+### Mixins — `mixins/`
+
+`BaseMixin` aporta las utilidades compartidas:
+
+- `get_model()` — devuelve el modelo a partir del `queryset`.
+- `serializer_instance(data, instance=None, partial=True)` — construye el
+  serializer, lo valida (`is_valid(raise_exception=True)`) y lo devuelve.
+
+`CreateServicesMixin.create()`:
+
+1. Valida el payload con el serializer.
+2. Instancia el servicio con `instance=None`, `action=self.action` (`"create"`).
+3. Ejecuta `service.action_controller(serializer.validated_data)`.
+4. Responde `201 Created` con el header `Location` cuando el serializer expone el `id`.
+
+`UpdateServicesMixin.update()` / `partial_update()`:
+
+1. Resuelve la instancia con `get_object()`.
+2. Valida el payload (respeta `partial`).
+3. Instancia el servicio con `action="update"`.
+4. Invalida `_prefetched_objects_cache` si el queryset traía `prefetch_related`.
+5. Responde `200 OK`.
+
 ---
 
-## 6. Pendientes conocidos
+## 4. `core/services`
 
-Cosas que el código y la infraestructura referencian pero que **todavía no
-existen** en el repo. No bloquean el arranque en desarrollo, pero conviene
-saberlo:
+Capa de negocio. Cada servicio recibe el contexto de la petición y expone un
+método por acción.
 
-1. **`config/settings/production.py` no existe.** El target `production` del
-   `Dockerfile` exporta `DJANGO_SETTINGS_MODULE=config.settings.production`:
-   esa imagen no arranca hasta que el módulo exista.
-2. **No hay endpoint `/health/`.** El `HEALTHCHECK` del `Dockerfile` consulta
-   `http://localhost:8000/health/`, que devuelve 404 y marca el contenedor como
-   *unhealthy*.
-3. **Faltan los comandos `ensure_admin_user` y `load_lth_legacy_users`.**
-   `entrypoint.sh` los invoca con `RUN_SUPERUSER=true` / `RUN_LTH_USERS=true`;
-   hoy fallan en silencio (el entrypoint los envuelve con `|| warn`).
-4. **La red `reverse-proxy-net` es externa.** Hay que crearla a mano
-   (`docker network create reverse-proxy-net`) antes del primer `docker compose up`.
-5. **`config.settings` (SQLite) es el default de `manage.py`.** Si dejás
-   `DJANGO_SETTINGS_MODULE=config.settings.local` en el `.env` sin levantar
-   Postgres, el server arranca pero toda consulta a la base falla.
-6. **`config.settings` no define `ALLOWED_HOSTS`.** Combinado con
-   `DJANGO_DEBUG=False` (que sí trae el `.env` por defecto), Django responde
-   `DisallowedHost` a **todas** las peticiones. Para esa combinación hay que
-   setear `DJANGO_ALLOWED_HOSTS`, o usar `config.settings.local`, que tiene el
-   fallback `["*"]`.
-7. **`.gitignore` no está versionado.** El propio `.gitignore` se ignora a sí
-   mismo (línea `.gitignore`), así que en un clon nuevo no existe y nada
-   impide commitear un `.env` con secretos por accidente. Conviene agregarlo al
-   repo con `git add -f .gitignore`.
+```python
+class Service(ServiceBase):
+    def __init__(self, user, instance, action, model): ...
+
+    @transaction.atomic
+    def action_controller(self, validated_data):
+        method = getattr(self, self.action)
+        return method(validated_data)
+```
+
+- `user` — el usuario autenticado de la petición.
+- `instance` — la instancia afectada (`None` en `create`).
+- `action` — el nombre de la acción; `action_controller` hace el despacho.
+- `model` — la clase del modelo.
+
+`ServiceGenerics` trae las implementaciones por defecto de `create` y `update`,
+que delegan la escritura en el save handler.
+
+Ejemplo con regla de negocio:
+
+```python
+class AuthorService(ServiceGenerics):
+    def create(self, validated_data):
+        validated_data["created_by"] = self.user
+        return super().create(validated_data)
+```
+
+### El service es el lugar del dominio
+
+El service es un objeto normal: no necesita una petición HTTP para ejecutarse
+ni para testearse. Por eso es el lugar natural de la lógica de negocio — y lo
+que `core` agrega es que **toda** la lógica de un recurso queda en un solo
+archivo, en vez de repartida entre el serializer, el viewset y el modelo.
+
+El ejemplo completo está en `apps/test_app/services.py`: normaliza el nombre y
+el email, rechaza los emails duplicados con un 400 (en vez de dejar que la base
+devuelva un 500), deriva un slug único y exige que una biblioteca tenga al
+menos un autor.
+
+```python
+class AuthorService(ServiceGenerics):
+    def create(self, validated_data):
+        data = self._prepare(validated_data, creating=True)
+        instance = self.handler.save(self.model_class, data)
+        reflect(instance, data)  # el payload queda sincronizado con la base
+        return data
+```
+
+> **Nota sobre la respuesta.** `core` arma la respuesta a partir del dict del
+> payload, no desde la instancia. Por eso `reflect()` (en
+> `apps/test_app/services.py`) le devuelve al dict el `id` y los campos
+> derivados: de lo contrario el `POST` respondería sin `id`, mientras que el
+> `PATCH` sí lo traería (ese camino sí serializa desde la instancia).
 
 ---
 
-## 7. Checklists
+## 5. `core/save`
 
-### Antes de un deploy
+Capa de persistencia.
 
-- [ ] `DJANGO_SECRET_KEY` generado y único por entorno (no el de `.env.example`).
-- [ ] `DJANGO_DEBUG=False`.
-- [ ] `DJANGO_ALLOWED_HOSTS` con los dominios reales (no `*`). Con `DEBUG=False`
-      y `ALLOWED_HOSTS` vacío, Django rechaza **todas** las peticiones.
-- [ ] `uv run --env-file .env python manage.py check --deploy` sin errores.
-- [ ] `DJANGO_SETTINGS_MODULE=config.settings.production` (requiere el módulo, ver *Pendientes*).
-- [ ] Passwords de Postgres, MinIO y OAuth2 rotados y fuera del repo.
-- [ ] `config/settings/production.py` creado: sin `ALLOWED_HOSTS=["*"]`, sin
-      `CORS_ALLOW_ALL_ORIGINS`, con `SECRET_KEY` viniendo del entorno.
-- [ ] `/health/` implementado si el orquestador usa el `HEALTHCHECK`.
+- **`Save`** — `_create()` y `_update()`. Extrae las relaciones *many-to-many*
+  antes de escribir (no son argumentos válidos de `Model.objects.create()`),
+  escribe el objeto y recién después asigna las relaciones.
+- **`BulkSave`** — `_bulk_create()` y `_bulk_update()` sobre los `bulk_create` /
+  `bulk_update` nativos de Django, con `batch_size` e `ignore_conflicts`.
+- **`SaveHandled`** — une ambas cosas y es un **Singleton** (`SingletonMeta`),
+  de modo que hay una única instancia compartida por toda la aplicación.
 
-### Al empezar un proyecto nuevo con esta base
+API pública:
 
-1. `cp .env.example .env` y completar los valores.
-2. `uv sync`.
-3. `uv run python manage.py migrate`.
-4. Reemplazar `apps/test_app` por la app del dominio.
-5. Levantar con `uv run --env-file .env python manage.py runserver`.
+```python
+from core.save import SaveHandled
+
+handler = SaveHandled()  # siempre la misma instancia
+
+handler.save(Model, validated_data)  # create
+handler.save(Model, validated_data, instance=obj)  # update
+handler.bulk_handled(Model, [], validated_data=[{...}, {...}])  # bulk_create
+handler.bulk_handled(obj, ["name"])  # bulk_update
+```
+
+---
+
+## 6. Guía de uso
+
+### 6.1 Definir el serializer
+
+```python
+# apps/test_app/serializers.py
+class AuthorSerializer(serializers.Serializer):
+    id = serializers.IntegerField(read_only=True)
+    name = serializers.CharField(max_length=150)
+    email = serializers.EmailField()
+```
+
+### 6.2 Definir el servicio
+
+Sin reglas de negocio, el service puede ficar vacío:
+
+```python
+# apps/test_app/services.py
+from core.services import ServiceGenerics
+
+
+class AuthorService(ServiceGenerics):
+    pass
+```
+
+Con reglas, el service es donde va el dominio (ver la sección 4). El ejemplo
+completo está en `apps/test_app/services.py`.
+
+### 6.3 Definir el viewset
+
+```python
+# apps/test_app/views.py
+class AuthorViewSet(
+    GenericViewsetService,
+    ListModelMixin,
+    RetrieveModelMixin,
+    CreateServicesMixin,
+    UpdateServicesMixin,
+):
+    queryset = Author.objects.all()
+    serializer_class_default = AuthorSerializer
+    services_class = AuthorService
+```
+
+Con eso queda operativo `GET list`, `GET detail`, `POST create`, `PUT update` y
+`PATCH partial_update`.
+
+### 6.4 Serializers distintos por acción
+
+```python
+class AuthorViewSet(...):
+    serializer_class_default = AuthorSerializer
+    serializer_class_object = {"publish": AuthorPublishSerializer}
+```
+
+`get_serializer_class()` elige el del `dict` para la acción en curso y cae en
+`serializer_class_default` para el resto.
+
+### 6.5 Acción personalizada
+
+El nombre de la acción es el que se le pasa al servicio, así que el servicio
+tiene que implementar ese método:
+
+```python
+class AuthorService(ServiceGenerics):
+    def publish(self, validated_data):
+        self.instance.published_at = timezone.now()
+        self.instance.save(update_fields=["published_at"])
+        return validated_data
+```
+
+```python
+class AuthorViewSet(...):
+    @action(detail=True, methods=["post"])
+    def publish(self, request, *args, **kwargs):
+        instance = self.get_object()
+        service = self.get_service_class(
+            user=request.user,
+            action="publish",
+            instance=instance,
+            model=self.get_model(),
+        )
+        service.action_controller({})
+        return Response(status=status.HTTP_204_NO_CONTENT)
+```
+
+### 6.6 Escrituras masivas
+
+```python
+from core.save import SaveHandled
+
+handler = SaveHandled()
+handler.bulk_handled(
+    Author,
+    [],  # fields_update: no se usa en la ruta de bulk_create
+    validated_data=[{"name": "Ana", "email": "ana@x.com"}, ...],
+    batch_size=1000,
+    ignore_conflicts=False,
+)
+```
+
+---
+
+## 7. Detalles a tener en cuenta
+
+- **`serializer_class_default`, no `serializer_class`.** DRF ya define
+  `serializer_class = None` en `GenericAPIView`; el framework usa un nombre
+  distinto a propósito para no pisar el atributo estándar de DRF.
+- **`serializer_class_object` es un atributo de clase.** Definilo en el viewset,
+  no lo mutes en runtime (el dict sería compartido por todas las instancias).
+- **`self.action` no existe durante las validaciones.** Las validaciones corren
+  antes de que DRF resuelva la acción.
+- **El servicio recibe la acción como string.** `create` → `"create"`,
+  `update`/`partial_update` → `"update"`. Cualquier otra acción necesita su
+  propio método en el servicio.
+- **`_update()` recibe la instancia, no la clase.** El parámetro se llama
+  `model` por historia del código, pero en la práctica es el objeto ya
+  instanciado (por eso puede hacer `setattr()` y `.save()`).
+- **`SaveHandled` es un Singleton.** No guardes estado por petición en sus
+  atributos; usá variables locales (como hace `_create` con las relaciones
+  *many-to-many*).
+- **`bulk_handled()` tiene sus propias reglas.** `fields_update` es obligatorio
+  siempre (en la ruta de `bulk_create` se pasa `[]`), la ruta de `bulk_update`
+  acepta **una sola instancia** (el `assert` rechaza listas, aunque `_bulk_update`
+  internamente las soporta) y un `validated_data` vacío cae en la rama de
+  update y termina en `AssertionError`.
+
+---
+
+## 8. Referencias
+
+- `apps/test_app/` — ejemplo completo y funcional de la integración.
+- `apps/test_app/services.py` — las reglas de negocio, en los services.
+- `core/generic_viewset/base.py` — `GenericViewsetService`.
+- `core/generic_viewset/validates.py` — `ValidatesAtributes`.
+- `core/generic_viewset/mixins/` — `BaseMixin`, `CreateServicesMixin`, `UpdateServicesMixin`.
+- `core/services/base.py` — `Service`, `ServiceGenerics`.
+- `core/save/base.py` — `Save`.
+- `core/save/bulk_save.py` — `BulkSave`.
+- `core/save/handled.py` — `SaveHandled`.
