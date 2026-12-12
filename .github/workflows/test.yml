@@ -29,15 +29,27 @@ jobs:
           args: "format --check --diff"
 
   pytest:
-    name: Pytest (DRF)
+    name: Pytest (Python ${{ matrix.python-version }}, Django ${{ matrix.django-version }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+        django-version: ["4.2", "5.2"]
     steps:
       - uses: actions/checkout@v5
 
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
 
       - run: uv sync --locked --dev
-      - run: uv run pytest
+
+      # El lock fija la última versión de Django; se reemplaza por la de la matriz.
+      # uv elige la versión de DRF compatible (Django 4.2 -> DRF 3.17).
+      - name: Install Django ${{ matrix.django-version }}
+        run: uv pip install "django~=${{ matrix.django-version }}.0" "djangorestframework>=3.15"
+
+      - run: uv run --no-sync python -c "import django, rest_framework; print('Django', django.__version__, '| DRF', rest_framework.VERSION)"
+      - run: uv run --no-sync pytest

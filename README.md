@@ -1,17 +1,150 @@
-# `core`
+# django-nexus
 
-Paquete base del proyecto. Es una **capa de abstracción sobre Django REST Framework**
-que elimina el CRUD repetitivo de cada app y concentra el flujo completo en una
-cadena de responsabilidades clara:
+Una **capa de abstracción sobre Django REST Framework** que elimina el CRUD
+repetitivo de cada app y concentra el flujo completo en una cadena de
+responsabilidades clara:
 
 ```
 Vista (ViewSet)  →  Mixin  →  Service  →  Save handler  →  Modelo Django
 ```
 
-`core` no reemplaza a Django ni a DRF: los envuelve y les agrega las piezas que
-en la práctica se terminan reescribiendo en **cada** proyecto — validaciones
-de configuración, capa de servicios con transacciones, persistencia con soporte
-de relaciones *many-to-many* y operaciones masivas.
+`django-nexus` no reemplaza a Django ni a DRF: los envuelve y les agrega las
+piezas que en la práctica se terminan reescribiendo en **cada** proyecto —
+validaciones de configuración, capa de servicios con transacciones,
+persistencia con soporte de relaciones *many-to-many* y operaciones masivas.
+
+**Requisitos:** Python 3.12+, Django 4.2+, Django REST Framework 3.15+.
+Probado en CI con Python 3.12 / 3.13 y Django 4.2 / 5.2.
+
+---
+
+## Instalación
+
+```bash
+pip install django-nexus
+# o
+uv add django-nexus
+```
+
+Agregá `rest_framework` a `INSTALLED_APPS` (django-nexus no necesita estar en
+`INSTALLED_APPS`: no define modelos ni migraciones).
+
+---
+
+## Quickstart
+
+Un CRUD completo de autores en cinco archivos.
+
+### 1. Modelo
+
+```python
+# authors/models.py
+from django.db import models
+
+
+class Author(models.Model):
+    name = models.CharField(max_length=150)
+    email = models.EmailField(unique=True)
+```
+
+### 2. Serializer
+
+```python
+# authors/serializers.py
+from rest_framework import serializers
+
+from .models import Author
+
+
+class AuthorSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Author
+        fields = ["id", "name", "email"]
+```
+
+### 3. Servicio
+
+La regla de negocio vive acá, no en el viewset. `ServiceGenerics` ya trae
+`create` y `update`; solo sobreescribís lo que necesitás:
+
+```python
+# authors/services.py
+from django_nexus.services import ServiceGenerics
+
+
+class AuthorService(ServiceGenerics):
+    def create(self, validated_data):
+        validated_data["email"] = validated_data["email"].lower()
+        return super().create(validated_data)
+```
+
+Sin reglas de negocio, el servicio puede ser simplemente `pass`.
+
+### 4. ViewSet
+
+```python
+# authors/views.py
+from rest_framework.mixins import ListModelMixin, RetrieveModelMixin
+
+from django_nexus.generic_viewset.base import GenericViewsetService
+from django_nexus.generic_viewset.mixins import CreateServicesMixin, UpdateServicesMixin
+
+from .models import Author
+from .serializers import AuthorSerializer
+from .services import AuthorService
+
+
+class AuthorViewSet(
+    GenericViewsetService,
+    ListModelMixin,
+    RetrieveModelMixin,
+    CreateServicesMixin,
+    UpdateServicesMixin,
+):
+    queryset = Author.objects.all()
+    serializer_class_default = AuthorSerializer  # ojo: no `serializer_class`
+    services_class = AuthorService
+```
+
+### 5. URLs
+
+```python
+# urls.py
+from rest_framework.routers import DefaultRouter
+
+from authors.views import AuthorViewSet
+
+router = DefaultRouter()
+router.register("authors", AuthorViewSet)
+
+urlpatterns = router.urls
+```
+
+### Resultado
+
+Quedan operativos `GET /authors/`, `GET /authors/{id}/`, `POST /authors/`,
+`PUT /authors/{id}/` y `PATCH /authors/{id}/`. Cada escritura corre dentro de
+una transacción.
+
+```http
+POST /authors/  {"name": "Ana", "email": "ANA@Example.com"}
+→ 201  {"name": "Ana", "email": "ana@example.com"}
+
+PATCH /authors/1/  {"name": "Ana María"}
+→ 200  {"id": 1, "name": "Ana María", "email": "ana@example.com"}
+```
+
+> **¿Por qué el `POST` no devuelve `id`?** La respuesta de `create` se arma a
+> partir del dict `validated_data` que devuelve el servicio, no desde la
+> instancia guardada. Si necesitás el `id` en la respuesta, escribilo en el
+> dict desde el servicio:
+>
+> ```python
+> def create(self, validated_data):
+>     instance = self.handler.save(self.model_class, validated_data)
+>     validated_data["id"] = instance.pk
+>     return validated_data
+> ```
 
 ---
 
@@ -32,40 +165,27 @@ class AuthorViewSet(ModelViewSet):
 
 Y cada endpoint nuevo agrega el mismo bloque de *wiring*: instanciar el servicio,
 pasarle el usuario, envolverlo en una transacción, validarlo y devolver el
-serializer. Con `core` ese bloque ya existe y solo se declara.
+serializer. Con `django-nexus` ese bloque ya existe y solo se declara.
 
 ### 1.2 Lógica de negocio mezclada con la capa HTTP
 
 Cuando la lógica vive en el viewset, no se puede reutilizar (ni testear) fuera de
-una petición HTTP. `core` introduce una **capa de servicios** explícita: el
-viewset solo orquesta (validar → delegar → responder) y el servicio contiene la
-regla de negocio.
+una petición HTTP. `django-nexus` introduce una **capa de servicios** explícita:
+el viewset solo orquesta (validar → delegar → responder) y el servicio contiene
+la regla de negocio.
 
 ### 1.3 Errores de configuración silenciosos
 
-Un viewset sin `queryset`, sin serializer o sin servicio fallaba tarde y con
-mensajes confusos (`serializer_class` de DRF es `None` por defecto, y el valor
-del framework se mezclaba con el del usuario). `core` valida **antes** de
-procesar la petición y falla con un mensaje que dice exactamente qué falta.
-
-### 1.4 Fallos recurrentes al escribir
-
-| Problema | Cómo lo resuelve `core` |
-|---|---|
-| `serializer_class` de DRF chocaba con el default del framework | Se renombró a `serializer_class_default`; el dict por acción es `serializer_class_object` |
-| La validación de serializer tenía la lógica **invertida** (lanzaba error cuando el serializer *sí* estaba) | `validate_serializer_class_default` verifica correctamente que no sea `None` |
-| Los validadores no se ejecutaban de forma explícita (se disparaban de forma colateral dentro de una *list comprehension* y el resultado se descartaba) | `validations_execute()` los invoca explícitamente y en orden |
-| Las relaciones *many-to-many* en `create()` lanzaban `TypeError` | `Save._create()` las extrae, crea el objeto y recién ahí las asigna |
-| El estado *many-to-many* vivía en `self` del `SaveHandled`, que es un **Singleton** compartido por todos los threads | Pasó a variable local por llamada |
-| Múltiples escrituras sin atomicidad | `Service.action_controller()` envuelve todo en `@transaction.atomic` |
-| Inserciones y actualizaciones masivas escritas a mano | `SaveHandled.bulk_handled()` (`bulk_create` / `bulk_update`) |
+Un viewset sin `queryset`, sin serializer o sin servicio falla tarde y con
+mensajes confusos. `django-nexus` valida **antes** de procesar la petición y
+falla con un mensaje que dice exactamente qué falta.
 
 ---
 
 ## 2. Estructura
 
 ```
-core/
+django_nexus/
 ├── generic_viewset/       # Capa HTTP: viewset base, validaciones y mixins
 │   ├── base.py            #   GenericViewsetService
 │   ├── validates.py       #   ValidatesAtributes (convención validate_*)
@@ -77,7 +197,7 @@ core/
 
 ---
 
-## 3. `core/generic_viewset`
+## 3. `django_nexus.generic_viewset`
 
 ### `GenericViewsetService` — `base.py`
 
@@ -143,7 +263,7 @@ class AuthorViewSet(GenericViewsetService, ...):
 1. Valida el payload con el serializer.
 2. Instancia el servicio con `instance=None`, `action=self.action` (`"create"`).
 3. Ejecuta `service.action_controller(serializer.validated_data)`.
-4. Responde `201 Created` con el header `Location` cuando el serializer expone el `id`.
+4. Responde `201 Created` (con header `Location` si el serializer expone `url`).
 
 `UpdateServicesMixin.update()` / `partial_update()`:
 
@@ -155,7 +275,7 @@ class AuthorViewSet(GenericViewsetService, ...):
 
 ---
 
-## 4. `core/services`
+## 4. `django_nexus.services`
 
 Capa de negocio. Cada servicio recibe el contexto de la petición y expone un
 método por acción.
@@ -173,50 +293,20 @@ class Service(ServiceBase):
 - `user` — el usuario autenticado de la petición.
 - `instance` — la instancia afectada (`None` en `create`).
 - `action` — el nombre de la acción; `action_controller` hace el despacho.
-- `model` — la clase del modelo.
+- `model` — la clase del modelo (disponible como `self.model_class`).
+- `handler` — la instancia compartida de `SaveHandled`.
 
 `ServiceGenerics` trae las implementaciones por defecto de `create` y `update`,
 que delegan la escritura en el save handler.
 
-Ejemplo con regla de negocio:
-
-```python
-class AuthorService(ServiceGenerics):
-    def create(self, validated_data):
-        validated_data["created_by"] = self.user
-        return super().create(validated_data)
-```
-
-### El service es el lugar del dominio
-
 El service es un objeto normal: no necesita una petición HTTP para ejecutarse
-ni para testearse. Por eso es el lugar natural de la lógica de negocio — y lo
-que `core` agrega es que **toda** la lógica de un recurso queda en un solo
-archivo, en vez de repartida entre el serializer, el viewset y el modelo.
-
-El ejemplo completo está en `apps/test_app/services.py`: normaliza el nombre y
-el email, rechaza los emails duplicados con un 400 (en vez de dejar que la base
-devuelva un 500), deriva un slug único y exige que una biblioteca tenga al
-menos un autor.
-
-```python
-class AuthorService(ServiceGenerics):
-    def create(self, validated_data):
-        data = self._prepare(validated_data, creating=True)
-        instance = self.handler.save(self.model_class, data)
-        reflect(instance, data)  # el payload queda sincronizado con la base
-        return data
-```
-
-> **Nota sobre la respuesta.** `core` arma la respuesta a partir del dict del
-> payload, no desde la instancia. Por eso `reflect()` (en
-> `apps/test_app/services.py`) le devuelve al dict el `id` y los campos
-> derivados: de lo contrario el `POST` respondería sin `id`, mientras que el
-> `PATCH` sí lo traería (ese camino sí serializa desde la instancia).
+ni para testearse. Por eso es el lugar natural de la lógica de negocio, y
+**toda** la lógica de un recurso queda en un solo archivo, en vez de repartida
+entre el serializer, el viewset y el modelo.
 
 ---
 
-## 5. `core/save`
+## 5. `django_nexus.save`
 
 Capa de persistencia.
 
@@ -231,7 +321,7 @@ Capa de persistencia.
 API pública:
 
 ```python
-from core.save import SaveHandled
+from django_nexus.save import SaveHandled
 
 handler = SaveHandled()  # siempre la misma instancia
 
@@ -243,54 +333,9 @@ handler.bulk_handled(obj, ["name"])  # bulk_update
 
 ---
 
-## 6. Guía de uso
+## 6. Recetas
 
-### 6.1 Definir el serializer
-
-```python
-# apps/test_app/serializers.py
-class AuthorSerializer(serializers.Serializer):
-    id = serializers.IntegerField(read_only=True)
-    name = serializers.CharField(max_length=150)
-    email = serializers.EmailField()
-```
-
-### 6.2 Definir el servicio
-
-Sin reglas de negocio, el service puede ficar vacío:
-
-```python
-# apps/test_app/services.py
-from core.services import ServiceGenerics
-
-
-class AuthorService(ServiceGenerics):
-    pass
-```
-
-Con reglas, el service es donde va el dominio (ver la sección 4). El ejemplo
-completo está en `apps/test_app/services.py`.
-
-### 6.3 Definir el viewset
-
-```python
-# apps/test_app/views.py
-class AuthorViewSet(
-    GenericViewsetService,
-    ListModelMixin,
-    RetrieveModelMixin,
-    CreateServicesMixin,
-    UpdateServicesMixin,
-):
-    queryset = Author.objects.all()
-    serializer_class_default = AuthorSerializer
-    services_class = AuthorService
-```
-
-Con eso queda operativo `GET list`, `GET detail`, `POST create`, `PUT update` y
-`PATCH partial_update`.
-
-### 6.4 Serializers distintos por acción
+### 6.1 Serializers distintos por acción
 
 ```python
 class AuthorViewSet(...):
@@ -301,7 +346,7 @@ class AuthorViewSet(...):
 `get_serializer_class()` elige el del `dict` para la acción en curso y cae en
 `serializer_class_default` para el resto.
 
-### 6.5 Acción personalizada
+### 6.2 Acción personalizada
 
 El nombre de la acción es el que se le pasa al servicio, así que el servicio
 tiene que implementar ese método:
@@ -329,10 +374,10 @@ class AuthorViewSet(...):
         return Response(status=status.HTTP_204_NO_CONTENT)
 ```
 
-### 6.6 Escrituras masivas
+### 6.3 Escrituras masivas
 
 ```python
-from core.save import SaveHandled
+from django_nexus.save import SaveHandled
 
 handler = SaveHandled()
 handler.bulk_handled(
@@ -349,8 +394,8 @@ handler.bulk_handled(
 ## 7. Detalles a tener en cuenta
 
 - **`serializer_class_default`, no `serializer_class`.** DRF ya define
-  `serializer_class = None` en `GenericAPIView`; el framework usa un nombre
-  distinto a propósito para no pisar el atributo estándar de DRF.
+  `serializer_class = None` en `GenericAPIView`; se usa un nombre distinto a
+  propósito para no pisar el atributo estándar de DRF.
 - **`serializer_class_object` es un atributo de clase.** Definilo en el viewset,
   no lo mutes en runtime (el dict sería compartido por todas las instancias).
 - **`self.action` no existe durante las validaciones.** Las validaciones corren
@@ -372,14 +417,14 @@ handler.bulk_handled(
 
 ---
 
-## 8. Referencias
+## Desarrollo
 
-- `apps/test_app/` — ejemplo completo y funcional de la integración.
-- `apps/test_app/services.py` — las reglas de negocio, en los services.
-- `core/generic_viewset/base.py` — `GenericViewsetService`.
-- `core/generic_viewset/validates.py` — `ValidatesAtributes`.
-- `core/generic_viewset/mixins/` — `BaseMixin`, `CreateServicesMixin`, `UpdateServicesMixin`.
-- `core/services/base.py` — `Service`, `ServiceGenerics`.
-- `core/save/base.py` — `Save`.
-- `core/save/bulk_save.py` — `BulkSave`.
-- `core/save/handled.py` — `SaveHandled`.
+```bash
+uv sync --dev
+uv run pytest
+uv run ruff check . && uv run ruff format --check .
+```
+
+## Licencia
+
+BSD-3-Clause. Ver [LICENSE](LICENSE).
