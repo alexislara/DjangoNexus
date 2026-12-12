@@ -1,0 +1,86 @@
+name: Auto Version
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "pyproject.toml"
+      - "uv.lock"
+
+concurrency:
+  group: version-main
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  bump-and-release:
+    name: Bump Version & Create GitHub Release
+    runs-on: ubuntu-latest
+    if: "!startsWith(github.event.head_commit.message, 'chore(release):')"
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Ruff Check
+        uses: astral-sh/ruff-action@v3
+        with:
+          args: "check --output-format=github"
+
+      - name: Ruff Format Check
+        uses: astral-sh/ruff-action@v3
+        with:
+          args: "format --check --diff"
+
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - run: uv sync --locked --dev
+      - run: uv run pytest
+
+      - name: Determine bump type
+        id: bump
+        run: |
+          LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+          if [ -n "$LAST_TAG" ]; then
+            COMMITS=$(git log "${LAST_TAG}..HEAD" --format="%s%n%b")
+          else
+            COMMITS=$(git log -n 20 --format="%s%n%b")
+          fi
+
+          if echo "$COMMITS" | grep -qE "BREAKING CHANGE:|^[a-z]+(\([^)]+\))?!:"; then
+            echo "bump_type=major" >> "$GITHUB_OUTPUT"
+          elif echo "$COMMITS" | grep -qE "^feat(\([^)]+\))?:"; then
+            echo "bump_type=minor" >> "$GITHUB_OUTPUT"
+          else
+            echo "bump_type=patch" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Bump version with uv
+        id: ver
+        run: |
+          uv version --bump "${{ steps.bump.outputs.bump_type }}"
+          echo "version=$(uv version --short)" >> "$GITHUB_OUTPUT"
+
+      - name: Commit and push tag to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pyproject.toml
+          [ -f uv.lock ] && git add uv.lock
+          git commit -m "chore(release): v${{ steps.ver.outputs.version }} [skip ci]"
+          git tag -a "v${{ steps.ver.outputs.version }}" -m "v${{ steps.ver.outputs.version }}"
+          git push origin main --follow-tags
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: v${{ steps.ver.outputs.version }}
+          generate_release_notes: true
