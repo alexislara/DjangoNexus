@@ -15,8 +15,8 @@ permissions:
   contents: write
 
 jobs:
-  bump-and-release:
-    name: Bump Version & Create GitHub Release
+  auto-version:
+    name: Bump Version & Create Release on main
     runs-on: ubuntu-latest
     if: "!startsWith(github.event.head_commit.message, 'chore(release):')"
 
@@ -68,7 +68,7 @@ jobs:
           uv version --bump "${{ steps.bump.outputs.bump_type }}"
           echo "version=$(uv version --short)" >> "$GITHUB_OUTPUT"
 
-      - name: Commit and push tag to main
+      - name: Commit and tag on main
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
