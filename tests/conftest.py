@@ -11,7 +11,6 @@ def pytest_configure():
                 "django.contrib.contenttypes",
                 "django.contrib.auth",
                 "rest_framework",
-                "django_filters",
             ],
             REST_FRAMEWORK={},
             USE_TZ=True,

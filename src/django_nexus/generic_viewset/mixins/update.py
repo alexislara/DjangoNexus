@@ -1,5 +1,6 @@
-from core.generic_viewset.mixins.base import BaseMixin
 from rest_framework.response import Response
+
+from django_nexus.generic_viewset.mixins.base import BaseMixin
 
 
 class UpdateServicesMixin(BaseMixin):
