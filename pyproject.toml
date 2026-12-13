@@ -1,6 +1,6 @@
 [project]
 name = "django_nexus"
-version = "0.1.8"
+version = "0.1.9"
 description = "Abstracción reutilizable sobre Django REST Framework para crear APIs RESTful de manera rápida y eficiente."
 readme = "README.md"
 requires-python = ">=3.12"
