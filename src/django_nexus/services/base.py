@@ -33,7 +33,7 @@ class Service[TModel](ServiceBase[TModel]):
         self.action = action
         self.instance = instance
         self.model_class = model
-        self._save_handler =  SaveHandled[TModel]()
+        self._save_handler = SaveHandled[TModel]()
 
     @property
     def handler(self) -> SaveHandled:
