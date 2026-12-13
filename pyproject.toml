@@ -12,7 +12,11 @@ license = "BSD-3-Clause"
 license-files = ["LICENSE"]
 
 [dependency-groups]
-dev = ["pytest>=9.2.0", "ruff>=0.17.7"]
+dev = [
+    "coverage>=7.18.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]
 
 [tool.ruff]
 target-version = "py312"
@@ -35,9 +39,15 @@ ignore = [
 [tool.ruff.lint.isort]
 known-first-party = ["config", "apps"]
 
+[tool.coverage.run]
+source = ["src/django_nexus"]
+branch = true
+
 [tool.coverage.report]
+show_missing = true
 exclude_lines = [
     "pragma: no cover",
+    "@(abc\\.)?abstractmethod",
     "def __repr__",
     "raise AssertionError",
     "raise NotImplementedError",
