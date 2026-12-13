@@ -22,12 +22,12 @@ class SingletonMeta(type):
         return cls._instances[cls]
 
 
-class SaveHandled[TModel: Model](Save, BulkSave, metaclass=SingletonMeta):
+class SaveHandled(Save, BulkSave, metaclass=SingletonMeta):
     def dispach(
         self,
-        model_class: TModel,
+        model_class: Model,
         validated_data: dict,
-        instance: TModel | None = None,
+        instance: Model | None = None,
     ) -> Model:
         if not instance:
             instance = self._create(model_class, validated_data)
@@ -65,8 +65,8 @@ class SaveHandled[TModel: Model](Save, BulkSave, metaclass=SingletonMeta):
 
     def save(
         self,
-        model_class: TModel,
+        model_class: Model,
         validated_data,
-        instance: TModel | None = None,
+        instance: Model | None = None,
     ) -> Model:
         return self.dispach(model_class, validated_data, instance)

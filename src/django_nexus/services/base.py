@@ -8,7 +8,10 @@ from django.db.models import Model
 from django_nexus.save.handled import SaveHandled
 
 
-class ServiceBase(Protocol):
+class ServiceBase[TModel: Model](Protocol):
+    model_class: TModel
+    instance: TModel
+
     @abstractmethod
     def create(self, validated_data: dict) -> dict:
         pass
@@ -18,7 +21,7 @@ class ServiceBase(Protocol):
         pass
 
 
-class Service[TModel: Model](ServiceBase):
+class Service[TModel](ServiceBase[TModel]):
     def __init__(
         self,
         user: AbstractBaseUser | None,
@@ -42,7 +45,7 @@ class Service[TModel: Model](ServiceBase):
         return method(validated_data)
 
 
-class ServiceGenerics(Service):
+class ServiceGenerics[TModel](Service[TModel]):
     def create(self, validated_data):
         self.handler.save(self.model_class, validated_data)
         return validated_data
