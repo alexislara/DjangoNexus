@@ -18,7 +18,7 @@ def test_service_stores_constructor_arguments():
     assert service.user == "u"
     assert service.instance is item
     assert service.action == "update"
-    assert service.model_class is Item
+    assert service.model is Item
 
 
 def test_handler_is_shared_save_handled_singleton():

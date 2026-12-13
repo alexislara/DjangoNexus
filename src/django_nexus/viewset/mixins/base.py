@@ -8,8 +8,6 @@ from django_nexus.services import Service
 
 
 class BaseServiceMixin(Protocol):
-    queryset = None
-
     @abstractmethod
     def get_object(self) -> Any:
         pass
@@ -26,6 +24,7 @@ class BaseServiceMixin(Protocol):
 class BaseMixin(BaseServiceMixin):
     def __init__(self) -> None:
         self.action = None
+        self.queryset = None
 
     def get_model(self) -> Model:
         assert isinstance(self.queryset, QuerySet), (
