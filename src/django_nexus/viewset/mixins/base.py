@@ -33,9 +33,7 @@ class BaseMixin(BaseServiceMixin):
         )
         return self.queryset.model
 
-    def serializer_instance(
-        self, data: dict, instance: Model | None = None, partial: bool = False
-    ):
+    def serializer_instance(self, data: dict, instance: Model | None = None, partial: bool = False):
         serializer = self.get_serializer(instance=instance, data=data, partial=partial)
         serializer.is_valid(raise_exception=True)
 

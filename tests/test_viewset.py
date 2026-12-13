@@ -3,14 +3,11 @@ from rest_framework import serializers
 from rest_framework.test import APIRequestFactory
 from testapp.models import Item, Tag
 
-from django_nexus.viewset import (
-    CreateServicesMixin,
-    GenericViewsetService,
-    UpdateServicesMixin,
-)
-from django_nexus.viewset.exceptions import SerializerIsNone, ServiceIsNone
-from django_nexus.viewset.mixins.base import BaseMixin
 from django_nexus.services import ServiceGenerics
+from django_nexus.viewset import GenericViewsetService
+from django_nexus.viewset.exceptions import SerializerIsNone, ServiceIsNone
+from django_nexus.viewset.mixins import CreateServicesMixin, UpdateServicesMixin
+from django_nexus.viewset.mixins.base import BaseMixin
 
 factory = APIRequestFactory()
 
@@ -48,58 +45,46 @@ def reset_calls():
     RecordingService.calls = []
 
 
-# --- ValidatesAtributes -------------------------------------------------
+# --- Class attribute validation (__init_subclass__) ---------------------
 
 
-def test_get_attribute_validate_lists_validate_methods():
-    class Custom(ItemViewSet):
-        def validate_extra(self):
-            pass
+def test_subclass_with_required_attributes_is_valid():
+    class Valid(GenericViewsetService):
+        queryset = Item.objects.all()
+        serializer_class_default = ItemSerializer
+        services_class = RecordingService
 
-    names = Custom().get_attribute_validate()
-
-    assert set(names) == {
-        "validate_queryset",
-        "validate_serializer_class_default",
-        "validate_service_class",
-        "validate_extra",
-    }
+    assert Valid.services_class is RecordingService
 
 
-def test_validations_execute_runs_custom_validators():
-    calls = []
+def test_subclass_inherits_required_attributes():
+    class Child(ItemViewSet):
+        pass
 
-    class Custom(ItemViewSet):
-        def validate_extra(self):
-            calls.append("extra")
-
-    Custom().validations_execute()
-
-    assert calls == ["extra"]
+    assert Child.queryset is ItemViewSet.queryset
 
 
-def test_validate_queryset_requires_queryset():
-    class NoQueryset(ItemViewSet):
-        queryset = None
-
+def test_subclass_requires_queryset():
     with pytest.raises(AssertionError, match="queryset"):
-        NoQueryset().validations_execute()
+
+        class NoQueryset(ItemViewSet):
+            queryset = None
 
 
-def test_validate_serializer_class_default_requires_serializer():
-    class NoSerializer(ItemViewSet):
-        serializer_class_default = None
-
+def test_subclass_requires_serializer_class_default():
     with pytest.raises(AssertionError, match="serializer_class_default"):
-        NoSerializer().validations_execute()
+
+        class NoSerializer(ItemViewSet):
+            serializer_class_default = None
 
 
-def test_validate_service_class_requires_service():
-    class NoService(ItemViewSet):
-        services_class = None
+def test_subclass_requires_services_class():
+    with pytest.raises(AssertionError, match="services_class") as exc_info:
 
-    with pytest.raises(ServiceIsNone, match="services_class"):
-        NoService().validations_execute()
+        class NoService(ItemViewSet):
+            services_class = None
+
+    assert isinstance(exc_info.value.args[0], ServiceIsNone)
 
 
 def test_exceptions_carry_default_message():
@@ -130,10 +115,8 @@ def test_get_serializer_class_uses_action_mapping():
 
 
 def test_get_serializer_class_without_any_serializer_fails():
-    class NoSerializer(ItemViewSet):
-        serializer_class_default = None
-
-    view = NoSerializer()
+    view = ItemViewSet()
+    view.serializer_class_default = None
     view.action = "create"
 
     with pytest.raises(AssertionError):
@@ -144,25 +127,15 @@ def test_get_service_class_builds_service_with_arguments():
     service = ItemViewSet().get_service_class(user=None, instance=None, action="create", model=Item)
 
     assert isinstance(service, RecordingService)
-    assert service.model_class is Item
+    assert service.model is Item
 
 
 def test_get_service_class_without_service_fails():
-    class NoService(ItemViewSet):
-        services_class = None
+    view = ItemViewSet()
+    view.services_class = None
 
-    with pytest.raises(AssertionError):
-        NoService().get_service_class()
-
-
-def test_dispatch_runs_validations_before_handling_request():
-    class NoService(ItemViewSet):
-        services_class = None
-
-    view = NoService.as_view({"post": "create"})
-
-    with pytest.raises(ServiceIsNone):
-        view(factory.post("/items/", {"name": "x"}, format="json"))
+    with pytest.raises(AssertionError, match="services_class"):
+        view.get_service_class()
 
 
 # --- BaseMixin ----------------------------------------------------------

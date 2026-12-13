@@ -17,9 +17,9 @@ class GenericViewsetService(ViewServicesGenerics):
             "or override the `get_queryset()` method."
         )
 
-        assert (
-            cls.serializer_class_default is not None
-        ), f"{cls.__name__}, Attribute expected serializer_class_default is None"
+        assert cls.serializer_class_default is not None, (
+            f"{cls.__name__}, Attribute expected serializer_class_default is None"
+        )
 
         assert cls.services_class is not None, ServiceIsNone(
             f"'{cls.__name__}' should either include a `services_class` attribute, "

@@ -37,11 +37,7 @@ class SaveHandled(Save, BulkSave, metaclass=SingletonMeta):
         batch_size: int = 1000,
         ignore_conflicts: bool = False,
     ):
-        if (
-            validated_data
-            and isinstance(instance, type)
-            and issubclass(instance, Model)
-        ):
+        if validated_data and isinstance(instance, type) and issubclass(instance, Model):
             return self._bulk_create(
                 validated_data,
                 instance,
