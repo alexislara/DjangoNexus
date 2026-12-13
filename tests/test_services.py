@@ -13,7 +13,7 @@ def make_service(cls, action, instance=None):
 
 def test_service_stores_constructor_arguments():
     item = Item(name="x")
-    service = ServiceGenerics(user="u", instance=item, action="update", model=Item)
+    service = ServiceGenerics[Item](user=None, instance=item, action="update", model=Item)
 
     assert service.user == "u"
     assert service.instance is item

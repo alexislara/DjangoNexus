@@ -3,13 +3,13 @@ from rest_framework import serializers
 from rest_framework.test import APIRequestFactory
 from testapp.models import Item, Tag
 
-from django_nexus.generic_viewset import (
+from django_nexus.viewset import (
     CreateServicesMixin,
     GenericViewsetService,
     UpdateServicesMixin,
 )
-from django_nexus.generic_viewset.exceptions import SerializerIsNone, ServiceIsNone
-from django_nexus.generic_viewset.mixins.base import BaseMixin
+from django_nexus.viewset.exceptions import SerializerIsNone, ServiceIsNone
+from django_nexus.viewset.mixins.base import BaseMixin
 from django_nexus.services import ServiceGenerics
 
 factory = APIRequestFactory()
@@ -291,6 +291,6 @@ def test_update_clears_prefetch_cache():
 
 @pytest.mark.parametrize("method", ["get_object", "get_service_class", "get_serializer"])
 def test_base_service_mixin_abstract_methods_have_no_default_behaviour(method):
-    from django_nexus.generic_viewset.mixins.base import BaseServiceMixin
+    from django_nexus.viewset.mixins.base import BaseServiceMixin
 
     assert getattr(BaseServiceMixin, method)(None) is None

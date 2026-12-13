@@ -23,22 +23,15 @@ class SingletonMeta(type):
 
 
 class SaveHandled(Save, BulkSave, metaclass=SingletonMeta):
-    def dispach(
-        self,
-        model_class: Model,
-        validated_data: dict,
-        instance: Model | None = None,
-    ) -> Model:
+    def dispatch[TModel](self, model: TModel, validated_data: dict, instance: TModel) -> TModel:
         if not instance:
-            instance = self._create(model_class, validated_data)
-        else:
-            instance = self._update(instance, validated_data)
+            return self._create(model, validated_data)
 
-        return instance
+        return self._update(instance, validated_data)
 
-    def bulk_handled(
+    def bulk_handled[TModel](
         self,
-        model_class_or_instances: type[Model] | list[Model],
+        instance: TModel | list[TModel],
         fields_update: list[str],
         validated_data: list[dict] | None = None,
         batch_size: int = 1000,
@@ -46,27 +39,22 @@ class SaveHandled(Save, BulkSave, metaclass=SingletonMeta):
     ):
         if (
             validated_data
-            and isinstance(model_class_or_instances, type)
-            and issubclass(model_class_or_instances, Model)
+            and isinstance(instance, type)
+            and issubclass(instance, Model)
         ):
             return self._bulk_create(
                 validated_data,
-                model_class_or_instances,
+                instance,
                 batch_size,
                 ignore_conflicts,
             )
 
-        assert isinstance(model_class_or_instances, Model), (
+        assert isinstance(instance, Model), (
             f"Assert in {self.__class__.__name__}"
-            f"Error set model class instance {model_class_or_instances.__class__.__name__}"
+            f"Error set model class instance {instance.__class__.__name__}"
         )
 
-        return self._bulk_update(model_class_or_instances, fields_update, batch_size)
+        return self._bulk_update(instance, fields_update, batch_size)
 
-    def save(
-        self,
-        model_class: Model,
-        validated_data,
-        instance: Model | None = None,
-    ) -> Model:
-        return self.dispach(model_class, validated_data, instance)
+    def save[TModel](self, model: TModel, validated_data: dict, instance: TModel = None) -> TModel:
+        return self.dispatch(model, validated_data, instance)

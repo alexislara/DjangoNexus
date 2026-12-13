@@ -8,8 +8,6 @@ from django_nexus.services import Service
 
 
 class BaseServiceMixin(Protocol):
-    queryset = None
-
     @abstractmethod
     def get_object(self) -> Any:
         pass
@@ -26,6 +24,7 @@ class BaseServiceMixin(Protocol):
 class BaseMixin(BaseServiceMixin):
     def __init__(self) -> None:
         self.action = None
+        self.queryset = None
 
     def get_model(self) -> Model:
         assert isinstance(self.queryset, QuerySet), (
@@ -34,7 +33,9 @@ class BaseMixin(BaseServiceMixin):
         )
         return self.queryset.model
 
-    def serializer_instance(self, data: dict, instance: Model | None = None, partial: bool = False):
+    def serializer_instance(
+        self, data: dict, instance: Model | None = None, partial: bool = False
+    ):
         serializer = self.get_serializer(instance=instance, data=data, partial=partial)
         serializer.is_valid(raise_exception=True)
 
