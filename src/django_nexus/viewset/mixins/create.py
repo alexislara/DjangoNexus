@@ -9,7 +9,7 @@ class CreateServicesMixin(BaseMixin):
     def create(self, request, *args, **kwargs):
         serializer = self.serializer_instance(data=request.data)
         service = self.get_service_class(
-            instance=None, user=request.user, action=self.action, model=self.get_model()
+            instance=None, user=request.user, action="create", model=self.get_model()
         )
         service.action_controller(serializer.validated_data)
         headers = self.get_success_headers(serializer.data)

@@ -9,9 +9,9 @@ class UpdateServicesMixin(BaseMixin):
         partial = kwargs.pop("partial", False)
         serializer = self.serializer_instance(request.data, instance, partial)
         service = self.get_service_class(
+            instance=instance,
             user=request.user,
             action="update",
-            instance=instance,
             model=self.get_model(),
         )
 
